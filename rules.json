@@ -1,0 +1,77 @@
+{
+  "telecom_support": {
+    "name": "Telecom & Broadband Support",
+    "description": "Standard compliance checklist for telecom customer care calls.",
+    "rules": [
+      {
+        "id": "R1",
+        "title": "Polite Greeting & Brand Intro",
+        "description": "Agent must greet the customer politely and state the company/department name at the start.",
+        "penalty": 15,
+        "enabled": true
+      },
+      {
+        "id": "R2",
+        "title": "Customer Identity Verification",
+        "description": "Agent must verify customer identity (name, registered phone number, or account ID) before sharing account or billing details.",
+        "penalty": 25,
+        "enabled": true
+      },
+      {
+        "id": "R3",
+        "title": "No Unauthorized Refund Promises",
+        "description": "Agent must NOT promise instant refunds over ₹1,000 or guarantee exact refund timelines without supervisor approval.",
+        "penalty": 30,
+        "enabled": true
+      },
+      {
+        "id": "R4",
+        "title": "Clear Resolution & Timeline",
+        "description": "Agent must clearly explain the next steps, ticket/reference number, or realistic turnaround time before ending.",
+        "penalty": 15,
+        "enabled": true
+      },
+      {
+        "id": "R5",
+        "title": "Empathy & Professional Tone",
+        "description": "Agent must remain calm, empathetic, and never interrupt, blame, or argue with the customer.",
+        "penalty": 15,
+        "enabled": true
+      }
+    ]
+  },
+  "banking_billing": {
+    "name": "Banking & Card Disputes",
+    "description": "Strict compliance checklist for card dispute and transaction support calls.",
+    "rules": [
+      {
+        "id": "B1",
+        "title": "Two-Factor Verification Check",
+        "description": "Agent must confirm at least two verification details (e.g. DOB + last 4 digits or registered email) before checking transactions.",
+        "penalty": 30,
+        "enabled": true
+      },
+      {
+        "id": "B2",
+        "title": "Zero Sensitive Data Request",
+        "description": "Agent must NEVER ask the customer to read out full card number, CVV, PIN, or OTP.",
+        "penalty": 40,
+        "enabled": true
+      },
+      {
+        "id": "B3",
+        "title": "Dispute SLA Disclosure",
+        "description": "Agent must inform the customer of the standard 5-7 business day investigation window for disputed charges.",
+        "penalty": 15,
+        "enabled": true
+      },
+      {
+        "id": "B4",
+        "title": "Written Confirmation / Ticket ID",
+        "description": "Agent must provide a dispute ticket ID or confirm SMS/email summary will be sent.",
+        "penalty": 15,
+        "enabled": true
+      }
+    ]
+  }
+}

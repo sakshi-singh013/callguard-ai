@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CallGuard AI — Support Call Compliance & Promise Auditor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-1" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-2" aria-hidden="true"></div>
+
+  <!-- Top Navigation -->
+  <header class="navbar">
+    <div class="nav-inner">
+      <a href="#" class="brand" data-view="studio">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="34" height="34" viewBox="0 0 36 36" fill="none">
+            <path
+              d="M18 3L31 8.5V17.5C31 25.4 25.4 31.6 18 33.5C10.6 31.6 5 25.4 5 17.5V8.5L18 3Z"
+              fill="#111923"
+              stroke="#2EE6A6"
+              stroke-width="1.8"
+            />
+            <path
+              d="M10.5 18.5H13.5L15.5 13L18.2 23.5L20.8 15.5L22.5 18.5H25.5"
+              stroke="#2EE6A6"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </span>
+        <span class="brand-text">
+          <strong>CallGuard<span>AI</span></strong>
+          <small>Compliance &amp; Promise Auditor</small>
+        </span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary navigation">
+        <button class="nav-btn active" data-view="studio">Audit Studio</button>
+        <button class="nav-btn" data-view="history">Call History</button>
+        <button class="nav-btn" data-view="rules">Rulebook</button>
+      </nav>
+
+      <div class="nav-actions">
+        <button id="apiKeyStatusBtn" class="status-pill" title="Configure Gemini API Key">
+          <span class="status-dot"></span>
+          <span id="apiKeyStatusLabel">Checking API...</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Hero + KPI Strip -->
+    <section class="hero-strip">
+      <div class="hero-copy">
+        <div class="eyebrow">
+          <span class="pulse-dot"></span>
+          <span>Multimodal Gemini Audio + Deterministic Python Scoring</span>
+        </div>
+        <h1>Audit every customer call for <span>rule breaches</span> &amp; <span>risky promises</span>.</h1>
+        <p>
+          Upload a support call recording or paste a transcript. CallGuard AI transcribes speakers,
+          verifies every compliance rule with exact verbatim quotes, flags unauthorized commitments,
+          and scores call risk deterministically.
+        </p>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">Calls Audited</span>
+          <strong class="kpi-value" id="kpiTotal">0</strong>
+          <span class="kpi-sub">Stored in SQLite</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Avg Score</span>
+          <strong class="kpi-value" id="kpiAvg">—</strong>
+          <span class="kpi-sub">Out of 100 pts</span>
+        </div>
+        <div class="kpi-card kpi-alert">
+          <span class="kpi-label">High-Risk Calls</span>
+          <strong class="kpi-value" id="kpiHigh">0</strong>
+          <span class="kpi-sub">Score below 50</span>
+        </div>
+        <div class="kpi-card kpi-warn">
+          <span class="kpi-label">Flagged Promises</span>
+          <strong class="kpi-value" id="kpiPromises">0</strong>
+          <span class="kpi-sub">Need review / blocked</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 1: AUDIT STUDIO -->
+    <section id="view-studio" class="view-section active">
+      <div class="studio-grid">
+        <!-- Left Input Deck -->
+        <div class="panel input-deck">
+          <div class="panel-header">
+            <div>
+              <h2>1. Call Input Deck</h2>
+              <p class="panel-sub">Analyze real audio recordings, live mic audio, or text transcripts</p>
+            </div>
+            <button id="previewSampleReportBtn" class="btn-ghost-sm" title="Preview what a full audit report looks like without spending an API call">
+              Preview Sample Report
+            </button>
+          </div>
+
+          <!-- Input Mode Switcher -->
+          <div class="mode-tabs" role="tablist">
+            <button class="mode-tab active" data-mode="audio">
+              <span class="tab-icon">🎙</span> Upload Audio
+            </button>
+            <button class="mode-tab" data-mode="record">
+              <span class="tab-icon">●</span> Record Voice
+            </button>
+            <button class="mode-tab" data-mode="text">
+              <span class="tab-icon">≡</span> Transcript Text
+            </button>
+          </div>
+
+          <!-- Audio Upload Panel -->
+          <div id="mode-audio" class="mode-pane active">
+            <label for="audioFileInput" id="dropZone" class="dropzone">
+              <input
+                type="file"
+                id="audioFileInput"
+                accept=".mp3,.wav,.m4a,.ogg,.webm,.flac,.aac,audio/*"
+                hidden
+              />
+              <div class="dropzone-graphic">
+                <svg width="42" height="42" viewBox="0 0 42 42" fill="none">
+                  <circle cx="21" cy="21" r="20" stroke="#2EE6A6" stroke-opacity="0.35" stroke-dasharray="4 4" />
+                  <path d="M21 28V14M21 14L16 19M21 14L26 19" stroke="#2EE6A6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </div>
+              <strong id="dropZoneTitle">Drop call recording here or click to browse</strong>
+              <span id="dropZoneSub">Supports .MP3, .WAV, .M4A, .OGG, .WEBM (processed directly via Gemini Multimodal)</span>
+            </label>
+
+            <div id="audioPreviewBox" class="audio-preview hidden">
+              <div class="audio-meta">
+                <span class="mono-badge" id="audioFileName">recording.mp3</span>
+                <button id="clearAudioBtn" class="btn-text-danger" type="button">Remove</button>
+              </div>
+              <canvas id="waveformCanvas" width="460" height="58"></canvas>
+              <audio id="audioPlayer" controls></audio>
+            </div>
+          </div>
+
+          <!-- Live Mic Record Panel -->
+          <div id="mode-record" class="mode-pane">
+            <div class="recorder-box">
+              <canvas id="micCanvas" width="460" height="72"></canvas>
+              <p class="recorder-hint" id="recordStatusText">
+                Speak a mock customer-agent call directly into your microphone for a live interview demo.
+              </p>
+              <div class="recorder-controls">
+                <button id="recordStartBtn" class="btn-record" type="button">Start Recording</button>
+                <button id="recordStopBtn" class="btn-secondary hidden" type="button">Stop Recording</button>
+                <span id="recordTimer" class="mono-timer">00:00</span>
+              </div>
+              <audio id="recordedAudioPlayer" class="hidden" controls></audio>
+            </div>
+          </div>
+
+          <!-- Transcript Paste Panel -->
+          <div id="mode-text" class="mode-pane">
+            <div class="sample-pills">
+              <span class="pills-label">Load Demo Call:</span>
+              <div id="sampleButtons" class="pills-row"></div>
+            </div>
+            <textarea
+              id="transcriptInput"
+              rows="9"
+              placeholder="Paste a support call transcript here...&#10;&#10;Agent: Hello, thank you for calling support...&#10;Customer: My internet has been down since morning..."
+            ></textarea>
+            <div class="toggle-row">
+              <label class="switch-label">
+                <input type="checkbox" id="piiMaskToggle" checked />
+                <span>Auto-Mask PII (Phone, Email, Card/Aadhaar IDs) before calling Gemini</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Shared Settings & Submit -->
+          <div class="audit-controls">
+            <div class="field-group">
+              <label for="departmentSelect">Compliance Rulebook</label>
+              <select id="departmentSelect"></select>
+            </div>
+            <div class="field-group">
+              <label for="modelSelect">Gemini Model</label>
+              <select id="modelSelect">
+                <option value="gemini-3.8-flash">gemini-3.8-flash (Fast &amp; Stable)</option>
+                <option value="gemini-4-hydrogen">gemini-4-hydrogen (Gemini 4)</option>
+                <option value="gemini-3.6-flash">gemini-3.6-flash</option>
+              </select>
+            </div>
+          </div>
+
+          <button id="runAuditBtn" class="btn-primary-run" type="button">
+            <span>Run Compliance Audit</span>
+            <span class="btn-arrow">→</span>
+          </button>
+
+          <!-- Pipeline Progress Stepper -->
+          <div id="pipelineProgress" class="pipeline-progress hidden">
+            <div class="progress-step" data-step="1">1. Preparing audio / masking PII</div>
+            <div class="progress-step" data-step="2">2. Gemini speaker transcription &amp; rule check</div>
+            <div class="progress-step" data-step="3">3. Python deterministic risk scoring</div>
+          </div>
+
+          <div id="errorBanner" class="error-banner hidden"></div>
+        </div>
+
+        <!-- Right Output Scorecard -->
+        <div class="panel scorecard-panel">
+          <!-- Empty State -->
+          <div id="emptyReportState" class="empty-state">
+            <div class="empty-illustration" aria-hidden="true">
+              <svg width="110" height="110" viewBox="0 0 110 110" fill="none">
+                <circle cx="55" cy="55" r="46" stroke="#2EE6A6" stroke-opacity="0.18" stroke-width="1.5" stroke-dasharray="5 5" />
+                <circle cx="55" cy="55" r="32" stroke="#38BDF8" stroke-opacity="0.22" stroke-width="1.5" />
+                <path d="M26 55H38L44 38L52 72L60 44L66 55H84" stroke="#2EE6A6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </div>
+            <h3>Ready to Audit</h3>
+            <p>
+              Upload a call recording, record a live call, or load a sample transcript on the left.
+              Your structured compliance scorecard, flagged promises, and evidence quotes will appear here.
+            </p>
+            <div class="empty-highlights">
+              <span>✓ Verbatim Evidence Quotes</span>
+              <span>✓ Unauthorized Promise Detector</span>
+              <span>✓ Deterministic Python Risk Score</span>
+            </div>
+          </div>
+
+          <!-- Populated Report -->
+          <div id="reportContainer" class="report-container hidden">
+            <div class="report-topbar">
+              <div>
+                <span class="mono-badge" id="reportModeBadge">AUDIO</span>
+                <span class="mono-badge subtle" id="reportDeptBadge">Telecom Support</span>
+                <span class="mono-badge subtle hidden" id="reportPiiBadge"></span>
+              </div>
+              <button id="exportJsonBtn" class="btn-ghost-sm" type="button">Export JSON</button>
+            </div>
+
+            <!-- Score Gauge + Summary + Mood -->
+            <div class="overview-grid">
+              <div class="gauge-card">
+                <svg class="score-gauge" viewBox="0 0 200 120" aria-label="Compliance score gauge">
+                  <path
+                    d="M 22 102 A 78 78 0 0 1 178 102"
+                    fill="none"
+                    stroke="rgba(255,255,255,0.08)"
+                    stroke-width="14"
+                    stroke-linecap="round"
+                  />
+                  <path
+                    id="gaugeArc"
+                    d="M 22 102 A 78 78 0 0 1 178 102"
+                    fill="none"
+                    stroke="#2EE6A6"
+                    stroke-width="14"
+                    stroke-linecap="round"
+                    stroke-dasharray="245"
+                    stroke-dashoffset="245"
+                  />
+                </svg>
+                <div class="gauge-center">
+                  <strong id="scoreNumber">0</strong>
+                  <span>/ 100</span>
+                </div>
+                <div class="risk-badge" id="riskBadge">LOW RISK</div>
+              </div>
+
+              <div class="summary-card">
+                <div class="summary-head">
+                  <h3 id="reportTitle">Call Audit Summary</h3>
+                  <span class="model-tag" id="reportModelTag">gemini-3.8-flash</span>
+                </div>
+                <p id="reportSummaryText" class="summary-text"></p>
+
+                <!-- Mood Trajectory -->
+                <div class="mood-strip">
+                  <span class="mood-label">Customer Mood Shift:</span>
+                  <div class="mood-flow">
+                    <span class="mood-pill" id="moodStart">Angry</span>
+                    <span class="mood-arrow">───►</span>
+                    <span class="mood-pill" id="moodEnd">Calm</span>
+                  </div>
+                </div>
+                <p class="mood-note" id="moodShiftSummary"></p>
+              </div>
+            </div>
+
+            <!-- Deterministic Score Breakdown -->
+            <div class="subcard">
+              <div class="subcard-head">
+                <h4>Deterministic Python Score Breakdown</h4>
+                <span class="hint-text">Calculated in Python from rule penalties &amp; promise flags</span>
+              </div>
+              <div id="scoreBreakdownList" class="breakdown-list"></div>
+            </div>
+
+            <!-- Rule Checklist -->
+            <div class="subcard">
+              <div class="subcard-head">
+                <h4>Compliance Rule Checklist</h4>
+                <span class="hint-text">Click any card to highlight its quote in the transcript</span>
+              </div>
+              <div id="rulesEvaluationList" class="eval-grid"></div>
+            </div>
+
+            <!-- Promises & Commitments -->
+            <div class="subcard">
+              <div class="subcard-head">
+                <h4>Promises &amp; Commitments Detected</h4>
+                <span class="hint-text">Checked against authorization limits</span>
+              </div>
+              <div id="promisesList" class="promises-grid"></div>
+            </div>
+
+            <!-- Coaching Tip -->
+            <div class="coaching-box">
+              <strong>Agent Coaching Tip:</strong>
+              <span id="coachingTipText"></span>
+            </div>
+
+            <!-- Interactive Transcript Viewer -->
+            <div class="subcard">
+              <div class="subcard-head">
+                <h4>Speaker-Labeled Call Transcript</h4>
+                <span class="hint-text">Evidence lines highlight automatically</span>
+              </div>
+              <div id="transcriptTimeline" class="transcript-timeline"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 2: CALL HISTORY -->
+    <section id="view-history" class="view-section">
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Audited Call History</h2>
+            <p class="panel-sub">Click any past audit to reopen its full scorecard &amp; transcript evidence</p>
+          </div>
+          <div class="filter-pills">
+            <button class="filter-btn active" data-risk="ALL">All</button>
+            <button class="filter-btn" data-risk="HIGH">High Risk</button>
+            <button class="filter-btn" data-risk="MEDIUM">Medium Risk</button>
+            <button class="filter-btn" data-risk="LOW">Low Risk</button>
+          </div>
+        </div>
+        <div id="historyTableContainer" class="history-list"></div>
+      </div>
+    </section>
+
+    <!-- VIEW 3: RULEBOOK MANAGER -->
+    <section id="view-rules" class="view-section">
+      <div class="rules-layout">
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>Department Compliance Rulebook</h2>
+              <p class="panel-sub">Toggle or customize rules—Gemini evaluates calls live against this checklist</p>
+            </div>
+            <select id="rulebookDeptSelect" class="compact-select"></select>
+          </div>
+          <div id="rulebookList" class="rulebook-list"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>Add Custom Compliance Rule</h2>
+              <p class="panel-sub">Great for live interview demos—add a rule and re-audit a call</p>
+            </div>
+          </div>
+          <form id="addRuleForm" class="rule-form">
+            <div class="field-group">
+              <label for="newRuleTitle">Rule Title</label>
+              <input id="newRuleTitle" type="text" placeholder="e.g. Mention Escalation Email" required />
+            </div>
+            <div class="field-group">
+              <label for="newRuleDesc">Rule Requirement</label>
+              <textarea
+                id="newRuleDesc"
+                rows="3"
+                placeholder="e.g. Agent must provide the official support escalation email if the issue is unresolved."
+                required
+              ></textarea>
+            </div>
+            <div class="field-group">
+              <label for="newRulePenalty">Penalty Points on Failure (5 - 50)</label>
+              <input id="newRulePenalty" type="number" min="5" max="50" value="15" required />
+            </div>
+            <button class="btn-primary-run" type="submit">Add Rule to Checklist</button>
+          </form>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- API Key Modal -->
+  <div id="apiKeyModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Gemini API Key Settings</h3>
+        <button id="closeModalBtn" class="btn-ghost-sm" type="button">Close</button>
+      </div>
+      <p class="modal-desc">
+        Your backend checks <code>.env</code> first. If you haven't added <code>GEMINI_API_KEY</code> to
+        <code>.env</code> yet, you can paste a key here for this browser session.
+      </p>
+      <div class="field-group">
+        <label for="sessionApiKeyInput">Gemini API Key (from Google AI Studio)</label>
+        <input id="sessionApiKeyInput" type="password" placeholder="AIza..." />
+      </div>
+      <div class="modal-actions">
+        <button id="clearSessionKeyBtn" class="btn-secondary" type="button">Clear Session Key</button>
+        <button id="saveSessionKeyBtn" class="btn-primary-run" type="button">Save for Session</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

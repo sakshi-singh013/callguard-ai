@@ -1,0 +1,18 @@
+# Secrets & environment
+.env
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Local runtime database & logs
+audits.db
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
