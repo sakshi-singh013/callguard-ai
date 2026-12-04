@@ -228,7 +228,10 @@ function bindBatchUpload() {
   const fileInput = $("batchFileInput");
 
   fileInput.addEventListener("change", (e) => {
-    if (e.target.files.length) handleBatchFiles(e.target.files);
+    if (e.target.files.length) {
+      handleBatchFiles(e.target.files);
+      fileInput.value = "";
+    }
   });
 
   dropZone.addEventListener("dragover", (e) => {
@@ -245,26 +248,49 @@ function bindBatchUpload() {
   $("clearBatchBtn").addEventListener("click", () => {
     state.batchAudioFiles = [];
     fileInput.value = "";
-    $("batchQueueBox").classList.add("hidden");
-    $("batchFileList").innerHTML = "";
+    renderBatchQueue();
   });
 }
 
 function handleBatchFiles(fileList) {
-  const files = Array.from(fileList).slice(0, 10);
-  state.batchAudioFiles = files;
-  $("batchQueueCount").textContent = `${files.length} file${files.length === 1 ? "" : "s"} queued (max 10)`;
-  $("batchQueueBox").classList.remove("hidden");
+  const incoming = Array.from(fileList);
+  const existingKeys = new Set(state.batchAudioFiles.map((f) => `${f.name}:${f.size}`));
+  for (const file of incoming) {
+    if (state.batchAudioFiles.length >= 10) break;
+    const key = `${file.name}:${file.size}`;
+    if (!existingKeys.has(key)) {
+      state.batchAudioFiles.push(file);
+      existingKeys.add(key);
+    }
+  }
+  renderBatchQueue();
+}
 
+function renderBatchQueue() {
+  const files = state.batchAudioFiles;
+  const box = $("batchQueueBox");
   const listEl = $("batchFileList");
   listEl.innerHTML = "";
+
+  if (!files.length) {
+    box.classList.add("hidden");
+    return;
+  }
+
+  $("batchQueueCount").textContent = `${files.length} file${files.length === 1 ? "" : "s"} queued (max 10)`;
+  box.classList.remove("hidden");
+
   files.forEach((f, idx) => {
     const row = document.createElement("div");
     row.className = "batch-file-row";
     row.innerHTML = `
-      <span>${idx + 1}. ${escapeHtml(f.name)}</span>
-      <span>${(f.size / 1024).toFixed(1)} KB</span>
+      <span>${idx + 1}. ${escapeHtml(f.name)} (${(f.size / 1024).toFixed(1)} KB)</span>
+      <button type="button" class="btn-text-danger">Remove</button>
     `;
+    row.querySelector("button").addEventListener("click", () => {
+      state.batchAudioFiles.splice(idx, 1);
+      renderBatchQueue();
+    });
     listEl.appendChild(row);
   });
 }
