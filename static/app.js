@@ -1,6 +1,8 @@
 const state = {
   activeMode: "audio",
   selectedAudioFile: null,
+  batchAudioFiles: [],
+  lastBatchData: null,
   recordedBlob: null,
   mediaRecorder: null,
   recordChunks: [],
@@ -46,6 +48,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   bindNavigation();
   bindModeTabs();
   bindAudioUpload();
+  bindBatchUpload();
   bindVoiceRecorder();
   bindApiKeyModal();
   bindActions();
@@ -217,6 +220,52 @@ function bindAudioUpload() {
     fileInput.value = "";
     $("audioPreviewBox").classList.add("hidden");
     $("dropZone").classList.remove("hidden");
+  });
+}
+
+function bindBatchUpload() {
+  const dropZone = $("batchDropZone");
+  const fileInput = $("batchFileInput");
+
+  fileInput.addEventListener("change", (e) => {
+    if (e.target.files.length) handleBatchFiles(e.target.files);
+  });
+
+  dropZone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    dropZone.classList.add("dragover");
+  });
+  dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+  dropZone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropZone.classList.remove("dragover");
+    if (e.dataTransfer.files.length) handleBatchFiles(e.dataTransfer.files);
+  });
+
+  $("clearBatchBtn").addEventListener("click", () => {
+    state.batchAudioFiles = [];
+    fileInput.value = "";
+    $("batchQueueBox").classList.add("hidden");
+    $("batchFileList").innerHTML = "";
+  });
+}
+
+function handleBatchFiles(fileList) {
+  const files = Array.from(fileList).slice(0, 10);
+  state.batchAudioFiles = files;
+  $("batchQueueCount").textContent = `${files.length} file${files.length === 1 ? "" : "s"} queued (max 10)`;
+  $("batchQueueBox").classList.remove("hidden");
+
+  const listEl = $("batchFileList");
+  listEl.innerHTML = "";
+  files.forEach((f, idx) => {
+    const row = document.createElement("div");
+    row.className = "batch-file-row";
+    row.innerHTML = `
+      <span>${idx + 1}. ${escapeHtml(f.name)}</span>
+      <span>${(f.size / 1024).toFixed(1)} KB</span>
+    `;
+    listEl.appendChild(row);
   });
 }
 
@@ -450,6 +499,21 @@ async function runAudit() {
           model,
         }),
       });
+    } else if (state.activeMode === "batch") {
+      if (!state.batchAudioFiles.length) {
+        throw new Error("Please select up to 10 audio recordings for batch auditing.");
+      }
+      const formData = new FormData();
+      state.batchAudioFiles.forEach((file) => formData.append("files", file));
+      formData.append("department", department);
+      formData.append("model", model);
+
+      setProgressStep(2);
+      response = await fetch("/api/audit/batch-audio", {
+        method: "POST",
+        headers: buildApiHeaders(),
+        body: formData,
+      });
     } else {
       const audioFile =
         state.activeMode === "audio"
@@ -482,12 +546,30 @@ async function runAudit() {
     }
 
     setProgressStep(3);
-    const data = await response.json();
-    if (!response.ok) {
-      throw new Error(data.detail || "Audit request failed.");
+    const rawText = await response.text();
+    let data = null;
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = null;
+      }
     }
 
-    renderReport(data);
+    if (!response.ok) {
+      const detail = (data && data.detail) || rawText.slice(0, 180) || `Server returned HTTP ${response.status}.`;
+      throw new Error(detail);
+    }
+    if (!data) {
+      throw new Error("Server closed the connection before finishing (timeout). Try 'gemini-3.5-flash-lite' or retry.");
+    }
+
+    if (state.activeMode === "batch") {
+      renderBatchResults(data);
+    } else {
+      state.lastBatchData = null;
+      renderReport(data, false);
+    }
     await loadHistory();
   } catch (err) {
     showError(err.message);
@@ -497,11 +579,71 @@ async function runAudit() {
   }
 }
 
+function renderBatchResults(batchData) {
+  state.lastBatchData = batchData;
+  $("emptyReportState").classList.add("hidden");
+  $("reportContainer").classList.add("hidden");
+  $("batchResultsContainer").classList.remove("hidden");
+
+  $("batchSummaryMeta").textContent = `${batchData.succeeded}/${batchData.total_files} succeeded`;
+  $("batchTotalVal").textContent = String(batchData.total_files ?? 0);
+  $("batchAvgVal").textContent = batchData.succeeded ? `${batchData.avg_score}/100` : "—";
+  $("batchHighVal").textContent = String(batchData.high_risk_count ?? 0);
+
+  const listEl = $("batchTriageList");
+  listEl.innerHTML = "";
+
+  (batchData.results || []).forEach((item) => {
+    const card = document.createElement("div");
+    card.className = "batch-result-card";
+    if (item.status === "ok" && item.report) {
+      const rep = item.report;
+      const riskyCount = (rep.analysis?.promises || []).filter(
+        (p) => p.risk_flag === "UNAUTHORIZED" || p.risk_flag === "NEEDS_APPROVAL"
+      ).length;
+      card.innerHTML = `
+        <div class="batch-result-info">
+          <h4>${escapeHtml(item.source_name)}</h4>
+          <p>${escapeHtml(rep.analysis?.call_summary || "")}</p>
+        </div>
+        <div class="batch-result-actions">
+          <span class="mono-badge subtle">${riskyCount} flagged promises</span>
+          <span class="risk-badge risk-${escapeHtml(rep.risk_level)}">${rep.compliance_score}/100 · ${escapeHtml(rep.risk_level)}</span>
+          <button class="btn-ghost-sm open-batch-report-btn" type="button">View Full Report →</button>
+        </div>
+      `;
+      card.querySelector(".open-batch-report-btn").addEventListener("click", () => {
+        renderReport(rep, true);
+      });
+    } else {
+      card.innerHTML = `
+        <div class="batch-result-info">
+          <h4>${escapeHtml(item.source_name)}</h4>
+          <p>${escapeHtml(item.error || "Failed to audit this file")}</p>
+        </div>
+        <div class="batch-result-actions">
+          <span class="risk-badge risk-HIGH">ERROR</span>
+        </div>
+      `;
+    }
+    listEl.appendChild(card);
+  });
+}
+
 // Render Scorecard Report
-function renderReport(report) {
+function renderReport(report, fromBatch = false) {
   state.currentReport = report;
   $("emptyReportState").classList.add("hidden");
+  $("batchResultsContainer").classList.add("hidden");
   $("reportContainer").classList.remove("hidden");
+
+  const backBtn = $("backToBatchBtn");
+  if (fromBatch && state.lastBatchData) {
+    backBtn.classList.remove("hidden");
+    backBtn.onclick = () => renderBatchResults(state.lastBatchData);
+  } else {
+    backBtn.classList.add("hidden");
+  }
 
   $("reportModeBadge").textContent = String(report.input_mode || "TEXT").toUpperCase();
   $("reportDeptBadge").textContent = report.department;

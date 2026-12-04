@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import tempfile
@@ -8,11 +9,17 @@ from typing import Any, Dict, List, Optional
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from backend.auditor import DEFAULT_MODEL, audit_audio_file, audit_transcript
+from backend.auditor import (
+    DEFAULT_MODEL,
+    INLINE_AUDIO_LIMIT_BYTES,
+    audit_audio_bytes,
+    audit_transcript,
+)
 from backend.database import get_audit_by_id, get_dashboard_stats, init_db, list_audits, save_audit
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -229,13 +236,15 @@ def run_text_audit(
     return report.model_dump()
 
 
-@app.post("/api/audit/audio")
-async def run_audio_audit(
-    file: UploadFile = File(...),
-    department: str = Form("telecom_support"),
-    model: Optional[str] = Form(None),
-    x_gemini_api_key: Optional[str] = Header(default=None),
+async def _process_single_audio_upload(
+    file: UploadFile,
+    department: str,
+    dept_name: str,
+    active_rules: List[Dict[str, Any]],
+    api_key_override: Optional[str],
+    model: Optional[str],
 ) -> Dict[str, Any]:
+    """Validate, audit via Gemini, persist to SQLite, and return serialized report."""
     filename = file.filename or "recording.webm"
     ext = Path(filename).suffix.lower() or ".webm"
     if ext not in ALLOWED_AUDIO_EXTENSIONS:
@@ -243,15 +252,6 @@ async def run_audio_audit(
             status_code=400,
             detail=f"Unsupported audio format '{ext}'. Supported: {', '.join(sorted(ALLOWED_AUDIO_EXTENSIONS))}",
         )
-
-    rules_data = _load_rules()
-    if department not in rules_data:
-        raise HTTPException(status_code=404, detail="Selected department rulebook not found.")
-
-    dept = rules_data[department]
-    active_rules = [r for r in dept["rules"] if r.get("enabled", True)]
-    if not active_rules:
-        raise HTTPException(status_code=400, detail="Enable at least one rule before auditing.")
 
     mime_type = file.content_type or MIME_BY_EXT.get(ext, "audio/mpeg")
     if mime_type == "application/octet-stream":
@@ -261,27 +261,24 @@ async def run_audio_audit(
     try:
         content = await file.read()
         if not content:
-            raise HTTPException(status_code=400, detail="Uploaded audio file is empty.")
-        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
-            tmp.write(content)
-            tmp_path = tmp.name
+            raise HTTPException(status_code=400, detail=f"Uploaded audio file '{filename}' is empty.")
+        if len(content) > INLINE_AUDIO_LIMIT_BYTES:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
+                tmp.write(content)
+                tmp_path = tmp.name
 
-        report = audit_audio_file(
-            audio_path=tmp_path,
+        report = await run_in_threadpool(
+            audit_audio_bytes,
+            audio_bytes=content,
             mime_type=mime_type,
             department_key=department,
-            department_name=dept["name"],
+            department_name=dept_name,
             rules=active_rules,
             source_name=filename,
-            api_key_override=x_gemini_api_key,
+            fallback_path=tmp_path,
+            api_key_override=api_key_override,
             model_name=model,
         )
-    except HTTPException:
-        raise
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Audio audit failed: {exc}") from exc
     finally:
         if tmp_path and os.path.exists(tmp_path):
             try:
@@ -292,6 +289,100 @@ async def run_audio_audit(
     audit_id = save_audit(report)
     report.audit_id = audit_id
     return report.model_dump()
+
+
+@app.post("/api/audit/audio")
+async def run_audio_audit(
+    file: UploadFile = File(...),
+    department: str = Form("telecom_support"),
+    model: Optional[str] = Form(None),
+    x_gemini_api_key: Optional[str] = Header(default=None),
+) -> Dict[str, Any]:
+    rules_data = _load_rules()
+    if department not in rules_data:
+        raise HTTPException(status_code=404, detail="Selected department rulebook not found.")
+
+    dept = rules_data[department]
+    active_rules = [r for r in dept["rules"] if r.get("enabled", True)]
+    if not active_rules:
+        raise HTTPException(status_code=400, detail="Enable at least one rule before auditing.")
+
+    try:
+        return await _process_single_audio_upload(
+            file=file,
+            department=department,
+            dept_name=dept["name"],
+            active_rules=active_rules,
+            api_key_override=x_gemini_api_key,
+            model=model,
+        )
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Audio audit failed: {exc}") from exc
+
+
+@app.post("/api/audit/batch-audio")
+async def run_batch_audio_audit(
+    files: List[UploadFile] = File(...),
+    department: str = Form("telecom_support"),
+    model: Optional[str] = Form(None),
+    x_gemini_api_key: Optional[str] = Header(default=None),
+) -> Dict[str, Any]:
+    """Audit multiple call recordings concurrently (up to 3 parallel workers)."""
+    if not files:
+        raise HTTPException(status_code=400, detail="Please select at least one audio file.")
+    if len(files) > 10:
+        raise HTTPException(status_code=400, detail="Batch limit is 10 audio files per run.")
+
+    rules_data = _load_rules()
+    if department not in rules_data:
+        raise HTTPException(status_code=404, detail="Selected department rulebook not found.")
+
+    dept = rules_data[department]
+    active_rules = [r for r in dept["rules"] if r.get("enabled", True)]
+    if not active_rules:
+        raise HTTPException(status_code=400, detail="Enable at least one rule before auditing.")
+
+    semaphore = asyncio.Semaphore(3)
+
+    async def _worker(upload: UploadFile) -> Dict[str, Any]:
+        name = upload.filename or "recording"
+        async with semaphore:
+            try:
+                report_dict = await _process_single_audio_upload(
+                    file=upload,
+                    department=department,
+                    dept_name=dept["name"],
+                    active_rules=active_rules,
+                    api_key_override=x_gemini_api_key,
+                    model=model,
+                )
+                return {"status": "ok", "source_name": name, "report": report_dict}
+            except HTTPException as exc:
+                return {"status": "error", "source_name": name, "error": exc.detail}
+            except Exception as exc:
+                return {"status": "error", "source_name": name, "error": str(exc)}
+
+    results = await asyncio.gather(*(_worker(f) for f in files))
+    ok_reports = [r["report"] for r in results if r["status"] == "ok"]
+    avg_score = (
+        round(sum(r["compliance_score"] for r in ok_reports) / len(ok_reports))
+        if ok_reports
+        else 0
+    )
+    high_risk_count = sum(1 for r in ok_reports if r["risk_level"] == "HIGH")
+
+    return {
+        "total_files": len(files),
+        "succeeded": len(ok_reports),
+        "failed": len(files) - len(ok_reports),
+        "avg_score": avg_score,
+        "high_risk_count": high_risk_count,
+        "results": results,
+    }
 
 
 @app.get("/api/audits")

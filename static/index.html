@@ -119,6 +119,9 @@
             <button class="mode-tab active" data-mode="audio">
               <span class="tab-icon">🎙</span> Upload Audio
             </button>
+            <button class="mode-tab" data-mode="batch">
+              <span class="tab-icon">▤</span> Batch Audio
+            </button>
             <button class="mode-tab" data-mode="record">
               <span class="tab-icon">●</span> Record Voice
             </button>
@@ -153,6 +156,35 @@
               </div>
               <canvas id="waveformCanvas" width="460" height="58"></canvas>
               <audio id="audioPlayer" controls></audio>
+            </div>
+          </div>
+
+          <!-- Batch Audio Upload Panel -->
+          <div id="mode-batch" class="mode-pane">
+            <label for="batchFileInput" id="batchDropZone" class="dropzone">
+              <input
+                type="file"
+                id="batchFileInput"
+                accept=".mp3,.wav,.m4a,.ogg,.webm,.flac,.aac,audio/*"
+                multiple
+                hidden
+              />
+              <div class="dropzone-graphic">
+                <svg width="42" height="42" viewBox="0 0 42 42" fill="none">
+                  <rect x="8" y="10" width="26" height="22" rx="4" stroke="#38BDF8" stroke-opacity="0.55" stroke-width="1.8" />
+                  <path d="M14 17H28M14 22H28M14 27H22" stroke="#2EE6A6" stroke-width="2" stroke-linecap="round" />
+                </svg>
+              </div>
+              <strong>Select or drop multiple recordings (up to 10 files)</strong>
+              <span>Audits calls in parallel (3 concurrent workers) &amp; flags High-Risk calls automatically</span>
+            </label>
+
+            <div id="batchQueueBox" class="batch-queue hidden">
+              <div class="audio-meta">
+                <span class="mono-badge" id="batchQueueCount">0 files queued</span>
+                <button id="clearBatchBtn" class="btn-text-danger" type="button">Clear All</button>
+              </div>
+              <div id="batchFileList" class="batch-file-list"></div>
             </div>
           </div>
 
@@ -200,9 +232,10 @@
             <div class="field-group">
               <label for="modelSelect">Gemini Model</label>
               <select id="modelSelect">
-                <option value="gemini-3.8-flash">gemini-3.8-flash (Fast &amp; Stable)</option>
-                <option value="gemini-4-hydrogen">gemini-4-hydrogen (Gemini 4)</option>
+                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Fastest &amp; Reliable)</option>
                 <option value="gemini-3.6-flash">gemini-3.6-flash</option>
+                <option value="gemini-4-hydrogen">gemini-4-hydrogen (Deep Reasoning)</option>
+                <option value="gemini-3.8-flash">gemini-3.8-flash</option>
               </select>
             </div>
           </div>
@@ -245,10 +278,36 @@
             </div>
           </div>
 
+          <!-- Batch Results Triage Summary -->
+          <div id="batchResultsContainer" class="batch-results hidden">
+            <div class="report-topbar">
+              <div>
+                <span class="mono-badge">BATCH PARALLEL AUDIT</span>
+                <span class="mono-badge subtle" id="batchSummaryMeta">0 calls processed</span>
+              </div>
+            </div>
+            <div class="batch-kpi-row">
+              <div class="kpi-card">
+                <span class="kpi-label">Batch Processed</span>
+                <strong class="kpi-value" id="batchTotalVal">0</strong>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">Batch Avg Score</span>
+                <strong class="kpi-value" id="batchAvgVal">—</strong>
+              </div>
+              <div class="kpi-card kpi-alert">
+                <span class="kpi-label">High-Risk Flagged</span>
+                <strong class="kpi-value" id="batchHighVal">0</strong>
+              </div>
+            </div>
+            <div id="batchTriageList" class="batch-triage-list"></div>
+          </div>
+
           <!-- Populated Report -->
           <div id="reportContainer" class="report-container hidden">
             <div class="report-topbar">
               <div>
+                <button id="backToBatchBtn" class="btn-ghost-sm hidden" type="button">← Back to Batch Summary</button>
                 <span class="mono-badge" id="reportModeBadge">AUDIO</span>
                 <span class="mono-badge subtle" id="reportDeptBadge">Telecom Support</span>
                 <span class="mono-badge subtle hidden" id="reportPiiBadge"></span>

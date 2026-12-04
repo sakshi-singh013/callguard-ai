@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import os
+import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from google import genai
 from google.genai import types
@@ -11,7 +12,16 @@ from backend.pii import mask_pii
 from backend.schemas import FinalAuditReport, GeminiAuditOutput
 from backend.scorer import calculate_risk_score
 
-DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+
+FALLBACK_MODELS = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+]
+
+INLINE_AUDIO_LIMIT_BYTES = 12 * 1024 * 1024  # 12 MB
 
 
 def _build_audit_prompt(rules: List[Dict[str, Any]], department_name: str, is_audio: bool) -> str:
@@ -68,6 +78,60 @@ def _parse_gemini_response(response: Any) -> GeminiAuditOutput:
     raise RuntimeError("Gemini returned an empty response.")
 
 
+def _is_retryable_model_error(err: Exception) -> bool:
+    msg = str(err).upper()
+    markers = (
+        "503",
+        "429",
+        "UNAVAILABLE",
+        "HIGH DEMAND",
+        "RESOURCE_EXHAUSTED",
+        "OVERLOADED",
+        "NOT_FOUND",
+        "404",
+        "TIMEOUT",
+        "TIMED OUT",
+        "DEADLINE_EXCEEDED",
+    )
+    return any(m in msg for m in markers)
+
+
+def _generate_with_fallback(
+    client: genai.Client,
+    primary_model: str,
+    contents: List[Any],
+) -> Tuple[GeminiAuditOutput, str]:
+    """Try primary_model first, then fall back on 503/429/timeout spikes."""
+    candidates: List[str] = []
+    for m in [primary_model] + FALLBACK_MODELS:
+        if m and m not in candidates:
+            candidates.append(m)
+
+    last_error: Optional[Exception] = None
+    for idx, candidate in enumerate(candidates[:3]):
+        try:
+            response = client.models.generate_content(
+                model=candidate,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=GeminiAuditOutput,
+                    http_options=types.HttpOptions(timeout=20000),
+                ),
+            )
+            parsed = _parse_gemini_response(response)
+            label = candidate if idx == 0 else f"{candidate} (fallback)"
+            return parsed, label
+        except Exception as exc:
+            last_error = exc
+            if not _is_retryable_model_error(exc):
+                raise
+            if idx < len(candidates[:3]) - 1:
+                time.sleep(0.5)
+
+    raise RuntimeError(f"All Gemini models busy or timed out. Last error: {last_error}")
+
+
 def audit_transcript(
     transcript_text: str,
     department_key: str,
@@ -91,19 +155,15 @@ def audit_transcript(
     prompt = _build_audit_prompt(rules, department_name, is_audio=False)
     client = genai.Client(api_key=api_key)
 
-    response = client.models.generate_content(
-        model=model,
+    analysis, model_used = _generate_with_fallback(
+        client=client,
+        primary_model=model,
         contents=[
             prompt,
             f"CALL TRANSCRIPT:\n\"\"\"\n{safe_text}\n\"\"\"",
         ],
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=GeminiAuditOutput,
-        ),
     )
 
-    analysis = _parse_gemini_response(response)
     penalties = {r["id"]: int(r.get("penalty", 20)) for r in rules if r.get("enabled", True)}
     score, risk_level, breakdown = calculate_risk_score(analysis, penalties)
 
@@ -111,7 +171,7 @@ def audit_transcript(
         source_name=source_name,
         input_mode="text",
         department=department_name,
-        model_used=model,
+        model_used=model_used,
         created_at=datetime.now(timezone.utc).isoformat(),
         compliance_score=score,
         risk_level=risk_level,
@@ -122,19 +182,20 @@ def audit_transcript(
     )
 
 
-def audit_audio_file(
-    audio_path: str,
+def audit_audio_bytes(
+    audio_bytes: bytes,
     mime_type: str,
     department_key: str,
     department_name: str,
     rules: List[Dict[str, Any]],
     source_name: str,
+    fallback_path: Optional[str] = None,
     api_key_override: Optional[str] = None,
     model_name: Optional[str] = None,
 ) -> FinalAuditReport:
     """
-    Upload a call recording (.mp3, .wav, .m4a, .ogg, .webm) to Gemini's Files API,
-    transcribe + audit in one structured multimodal pass, and delete the remote file.
+    Analyze a call recording directly using inline audio bytes (fast path <= 12 MB)
+    or Gemini Files API for larger audio files.
     """
     api_key = _resolve_api_key(api_key_override)
     model = (model_name or os.getenv("GEMINI_MODEL", DEFAULT_MODEL)).strip() or DEFAULT_MODEL
@@ -142,25 +203,31 @@ def audit_audio_file(
     prompt = _build_audit_prompt(rules, department_name, is_audio=True)
     client = genai.Client(api_key=api_key)
 
-    uploaded_file = client.files.upload(
-        file=audio_path,
-        config={"mime_type": mime_type} if mime_type else None,
-    )
-    try:
-        response = client.models.generate_content(
-            model=model,
-            contents=[uploaded_file, prompt],
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=GeminiAuditOutput,
-            ),
+    if len(audio_bytes) <= INLINE_AUDIO_LIMIT_BYTES:
+        audio_part = types.Part.from_bytes(data=audio_bytes, mime_type=mime_type)
+        analysis, model_used = _generate_with_fallback(
+            client=client,
+            primary_model=model,
+            contents=[audio_part, prompt],
         )
-        analysis = _parse_gemini_response(response)
-    finally:
+    else:
+        if not fallback_path:
+            raise ValueError("Audio file exceeds 12 MB inline limit and no temp path was provided.")
+        uploaded_file = client.files.upload(
+            file=fallback_path,
+            config={"mime_type": mime_type} if mime_type else None,
+        )
         try:
-            client.files.delete(name=uploaded_file.name)
-        except Exception:
-            pass
+            analysis, model_used = _generate_with_fallback(
+                client=client,
+                primary_model=model,
+                contents=[uploaded_file, prompt],
+            )
+        finally:
+            try:
+                client.files.delete(name=uploaded_file.name)
+            except Exception:
+                pass
 
     penalties = {r["id"]: int(r.get("penalty", 20)) for r in rules if r.get("enabled", True)}
     score, risk_level, breakdown = calculate_risk_score(analysis, penalties)
@@ -169,7 +236,7 @@ def audit_audio_file(
         source_name=source_name,
         input_mode="audio",
         department=department_name,
-        model_used=model,
+        model_used=model_used,
         created_at=datetime.now(timezone.utc).isoformat(),
         compliance_score=score,
         risk_level=risk_level,

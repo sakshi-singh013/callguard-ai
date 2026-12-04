@@ -11,6 +11,7 @@ __pycache__/
 # Local runtime database & logs
 audits.db
 *.log
+sample_calls/
 
 # OS / Editor
 .DS_Store
